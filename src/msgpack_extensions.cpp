@@ -34,10 +34,14 @@
 #include <limits>
 
 // module sources
+#include "MsgPackException.h"
 #include "msgpack_enums.h"
 
 namespace msgpack {
 namespace intern {
+
+//! The largest UTC offset of a date, in seconds each way: that of a date written with "+99:99:99"
+static constexpr int32_t MSGPACK_MAX_UTC_OFFSET = 99 * 3600 + 99 * 60 + 99;
 
 //-----------------------------
 // Extension packing functions
@@ -208,6 +212,11 @@ AbstractQoreNode* msgpack_unpack_ext_date(mpack_reader_t* reader, mpack_tag_t ta
 
         mpack_read_bytes(reader, bytes, sizeof(int32_t));
         int32_t offset = (int32_t) mpack_load_u32(bytes);
+
+        if (offset > MSGPACK_MAX_UTC_OFFSET || offset < -MSGPACK_MAX_UTC_OFFSET) {
+            throw MsgPackExceptionMaker("invalid UTC offset %d in a date; expecting an offset from %d to %d seconds",
+                (int)offset, (int)-MSGPACK_MAX_UTC_OFFSET, (int)MSGPACK_MAX_UTC_OFFSET);
+        }
 
         result = DateTimeNode::makeAbsolute(findCreateOffsetZone(offset), epoch, us);
     }

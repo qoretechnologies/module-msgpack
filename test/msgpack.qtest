@@ -24,6 +24,7 @@ class MsgPackTest inherits QUnit::Test {
         addTestCase("Named argument calls", \namedArgumentTest());
         addTestCase("Timestamp test", \timestampTest());
         addTestCase("Map key test", \mapKeyTest());
+        addTestCase("Date offset test", \dateOffsetTest());
         addTestCase("Pack error test", \packErrorTest());
         set_return_value(main());
     }
@@ -861,6 +862,40 @@ class MsgPackTest inherits QUnit::Test {
             return ex;
         }
         throw "TEST-ERROR", sprintf("msgpack_unpack(%y, %d) did not raise an exception", data, mode);
+    }
+
+    #! an absolute date in the format of the date extension, at the epoch
+    private binary createPackedDate(int offset) {
+        return createPackedExt(MSGPACK_EXT_QORE_DATE, <01> + 0.encodeMsb(8) + 0.encodeMsb(4)
+            + offset.encodeMsb(8).substr(4));
+    }
+
+    dateOffsetTest() {
+        # the UTC offset of a date can be at most that of "+99:99:99" each way
+        foreach int offset in (0, 3600, -3600, 86399, 86400, 362439, -362439) {
+            date d = msgpack_unpack(createPackedDate(offset), MSGPACK_QORE_MODE);
+            assertEq(offset, d.getUtcOffset(), sprintf("offset %d", offset));
+            assertEq(1970-01-01Z, d, sprintf("time with offset %d", offset));
+            assertEq(createPackedDate(offset), msgpack_pack(d, MSGPACK_QORE_MODE),
+                sprintf("round trip with offset %d", offset));
+        }
+        MsgPack mp(MSGPACK_QORE_MODE);
+        foreach int offset in (362440, -362440, 0x7fffffff, -0x80000000) {
+            string desc = sprintf("invalid UTC offset %d in a date; expecting an offset from -362439 to 362439 "
+                "seconds", offset);
+            binary b = createPackedDate(offset);
+            hash<ExceptionInfo> ex = getUnpackError(b, MSGPACK_QORE_MODE);
+            assertEq("UNPACK-ERROR", ex.err);
+            assertEq(desc, ex.desc);
+            assertNothing(ex.next);
+            assertThrows("UNPACK-ERROR", desc, \mp.unpack(), b);
+            # also in a list, after another value, and in a hash
+            foreach binary data in ((<92> + msgpack_pack(1) + b, <81a178> + b)) {
+                ex = getUnpackError(data, MSGPACK_QORE_MODE);
+                assertEq("UNPACK-ERROR", ex.err);
+                assertEq(desc, ex.desc);
+            }
+        }
     }
 
     timestampTest() {

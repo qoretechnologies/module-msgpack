@@ -233,7 +233,8 @@ hash example = {"compact": True, "schema": 0};
     default character encoding; only this exception is raised
     @throw INVALID-MODE passed operation mode is invalid
     @throw UNPACK-ERROR unpacking failed, or a map key contains a NUL character, which a Qore hash key cannot hold;
-    a key is never cut at a NUL character
+    a key is never cut at a NUL character; also if a date has a UTC offset beyond the limit (see
+    @ref msgpack_ext_date)
 
     @par Example:
     @code{.py}
