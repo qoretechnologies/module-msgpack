@@ -82,7 +82,27 @@ void msgpack_pack_qore_float(mpack_writer_t* writer, QoreValue value) {
     msgpack_pack_double(writer, value.getAsFloat());
 }
 
-void msgpack_pack_qore_hash(mpack_writer_t* writer, const QoreHashNode* value, OperationMode mode, ExceptionSink* xsink) {
+//! Checks the nesting level of a list or a hash, and if the thread has enough stack for it
+/** What is packed can be unpacked again.
+
+    @return 0 for OK, -1 for an exception; the writer is in an error state then
+*/
+static int check_depth(mpack_writer_t* writer, int depth, ExceptionSink* xsink) {
+    if (depth > MSGPACK_MAX_DEPTH) {
+        throw MsgPackExceptionMaker("the value has more than %d nested lists and hashes", MSGPACK_MAX_DEPTH);
+    }
+    if (q_check_stack(xsink)) {
+        mpack_writer_flag_error(writer, mpack_error_data);
+        return -1;
+    }
+    return 0;
+}
+
+void msgpack_pack_qore_hash(mpack_writer_t* writer, const QoreHashNode* value, OperationMode mode, int depth,
+        ExceptionSink* xsink) {
+    if (check_depth(writer, depth, xsink)) {
+        return;
+    }
     qore_size_t size = value->size();
 
     // start map writing
@@ -96,7 +116,12 @@ void msgpack_pack_qore_hash(mpack_writer_t* writer, const QoreHashNode* value, O
         msgpack_pack_qore_string(writer, key.get(), mode, xsink);
 
         // write value
-        msgpack_pack_qore_value(writer, it.get(), mode, xsink);
+        msgpack_pack_qore_value(writer, it.get(), mode, depth, xsink);
+        if (*xsink) {
+            // no more is written
+            mpack_writer_flag_error(writer, mpack_error_data);
+            return;
+        }
     }
 
     // finish map writing
@@ -107,7 +132,11 @@ void msgpack_pack_qore_int(mpack_writer_t* writer, QoreValue value) {
     msgpack_pack_int(writer, value.getAsBigInt());
 }
 
-void msgpack_pack_qore_list(mpack_writer_t* writer, QoreValue value, OperationMode mode, ExceptionSink* xsink) {
+void msgpack_pack_qore_list(mpack_writer_t* writer, QoreValue value, OperationMode mode, int depth,
+        ExceptionSink* xsink) {
+    if (check_depth(writer, depth, xsink)) {
+        return;
+    }
     QoreListNode* listNode = value.get<QoreListNode>();
     size_t size = listNode->size();
 
@@ -116,7 +145,12 @@ void msgpack_pack_qore_list(mpack_writer_t* writer, QoreValue value, OperationMo
 
     // write array elements
     for (size_t i = 0; i < size; i++) {
-        msgpack_pack_qore_value(writer, listNode->retrieveEntry(i), mode, xsink);
+        msgpack_pack_qore_value(writer, listNode->retrieveEntry(i), mode, depth, xsink);
+        if (*xsink) {
+            // no more is written
+            mpack_writer_flag_error(writer, mpack_error_data);
+            return;
+        }
     }
 
     // finish array writing
@@ -175,7 +209,8 @@ void msgpack_pack_qore_string(mpack_writer_t* writer, const QoreString* value, O
     }
 }
 
-void msgpack_pack_qore_value(mpack_writer_t* writer, QoreValue value, OperationMode mode, ExceptionSink* xsink) {
+void msgpack_pack_qore_value(mpack_writer_t* writer, QoreValue value, OperationMode mode, int depth,
+        ExceptionSink* xsink) {
     // A container holds what was assigned to it, so a member assigned with the weak reference
     // operator ":=" or the opaque reference operator "@=" is stored as the reference itself;
     // iterating the container yields that, not its target.  Resolve before dispatching, or an
@@ -191,11 +226,11 @@ void msgpack_pack_qore_value(mpack_writer_t* writer, QoreValue value, OperationM
         case NT_FLOAT:                      // double
             msgpack_pack_qore_float(writer, value); break;
         case NT_HASH:                       // QoreHashNode
-            msgpack_pack_qore_hash(writer, value.get<const QoreHashNode>(), mode, xsink); break;
+            msgpack_pack_qore_hash(writer, value.get<const QoreHashNode>(), mode, depth + 1, xsink); break;
         case NT_INT:                        // int64 (long long)
             msgpack_pack_qore_int(writer, value); break;
         case NT_LIST:                       // QoreListNode
-            msgpack_pack_qore_list(writer, value, mode, xsink); break;
+            msgpack_pack_qore_list(writer, value, mode, depth + 1, xsink); break;
         case NT_NOTHING:                    // QoreNothingNode
             msgpack_pack_qore_nothing(writer); break;
         case NT_NULL:                       // QoreNullNode
@@ -271,7 +306,7 @@ QoreValue msgpack_pack(QoreValue& data, OperationMode mode, ExceptionSink* xsink
     MpackWriterHelper writer_helper(writer);
 
     // pack the data
-    msgpack_pack_qore_value(&writer, data, mode, xsink);
+    msgpack_pack_qore_value(&writer, data, mode, 0, xsink);
 
     // finish writing
     if (*xsink) {

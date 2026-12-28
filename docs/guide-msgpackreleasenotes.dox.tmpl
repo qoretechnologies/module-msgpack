@@ -4,6 +4,16 @@
 
     @tableofcontents
 
+    @section msgpackv1_1_0 MessagePack Module Version 1.1.0
+    - a message whose lengths do not fit its size is refused with \c UNPACK-ERROR; this also holds for the extensions of
+      @ref msgpack_qore_mode "Qore mode"
+    - arrays and maps can be nested up to 256 levels (see @ref msgpack_nesting); more levels raise \c UNPACK-ERROR when
+      unpacking and \c PACK-ERROR when packing; \c STACK-LIMIT-EXCEEDED is raised if the thread has not enough stack left
+
+    @section msgpackv1_0_3 MessagePack Module Version 1.0.3
+    - an absolute date in @ref msgpack_qore_mode "Qore mode" with a UTC offset of more than 362439 seconds in either
+      direction raises \c UNPACK-ERROR when unpacking (see @ref msgpack_ext_date)
+
     @section msgpackv1_0_2 MessagePack Module Version 1.0.2
     - a map key with a NUL character raises \c UNPACK-ERROR when unpacking; previously the key was cut at the NUL
       character, so it named another key

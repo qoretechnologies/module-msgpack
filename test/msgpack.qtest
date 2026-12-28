@@ -24,7 +24,14 @@ class MsgPackTest inherits QUnit::Test {
         addTestCase("Named argument calls", \namedArgumentTest());
         addTestCase("Timestamp test", \timestampTest());
         addTestCase("Map key test", \mapKeyTest());
+        addTestCase("Date offset test", \dateOffsetTest());
         addTestCase("Pack error test", \packErrorTest());
+        addTestCase("Length test", \lengthTest());
+        addTestCase("Memory test", \memoryTest());
+        addTestCase("Extension length test", \extensionLengthTest());
+        addTestCase("Truncated data test", \truncatedTest());
+        addTestCase("Nesting test", \nestingTest());
+        addTestCase("Nested values and the stack", \stackTest());
         set_return_value(main());
     }
 
@@ -861,6 +868,270 @@ class MsgPackTest inherits QUnit::Test {
             return ex;
         }
         throw "TEST-ERROR", sprintf("msgpack_unpack(%y, %d) did not raise an exception", data, mode);
+    }
+
+    #! an absolute date in the format of the date extension, at the epoch
+    private binary createPackedDate(int offset) {
+        return createPackedExt(MSGPACK_EXT_QORE_DATE, <01> + 0.encodeMsb(8) + 0.encodeMsb(4)
+            + offset.encodeMsb(8).substr(4));
+    }
+
+    #! Unpacks data in both modes with the function and the class, and expects the error each time
+    private refused(binary data, string label, string desc = "") {
+        foreach int mode in ((MSGPACK_SIMPLE_MODE, MSGPACK_QORE_MODE)) {
+            string l = label + " in mode " + mode.toString();
+            assertThrows("UNPACK-ERROR", desc, sub () { auto x = msgpack_unpack(data, mode); }, NOTHING, l);
+            MsgPack mp(mode);
+            assertThrows("UNPACK-ERROR", desc, sub () { auto x = mp.unpack(data); }, NOTHING, l);
+        }
+    }
+
+    #! A length or a number of elements that is greater than the rest of the message
+    lengthTest() {
+        hash<string, list<binary>> headers = {
+            "string": (<a4>, <bf>, <d904>, <d9ff>, <da0004>, <daffff>, <db00000004>, <db7fffffff>, <dbfffffffe>,
+                <dbffffffff>),
+            "binary": (<c404>, <c4ff>, <c50004>, <c5ffff>, <c600000004>, <c67fffffff>, <c6ffffffff>),
+            "array": (<94>, <9f>, <dc0004>, <dcffff>, <dd00000004>, <dd7fffffff>, <ddffffffff>),
+            "map": (<82>, <8f>, <de0002>, <deffff>, <df00000002>, <df7fffffff>, <df80000000>, <dfffffffff>),
+            "extension": (<c70401>, <c7ff01>, <c8000401>, <c8ffff01>, <c90000000401>, <c97fffffff01>, <c9ffffffff01>,
+                <d601>, <d701>, <d801>),
+        };
+        foreach hash<auto> i in (headers.pairIterator()) {
+            foreach binary header in (i.value) {
+                string label = i.key + " " + header.toHex();
+                # nothing, and three bytes, behind the header
+                refused(header, label, "not valid");
+                refused(header + <a16101>, label + " with data");
+                # in an array and as the value of a map
+                refused(<91> + header + <a16101>, label + " in an array");
+                refused(<81a161> + header + <a16101>, label + " in a map");
+                # behind a complete value
+                refused(<01> + header, label + " behind a value");
+            }
+        }
+
+        # the same headers with all of the data
+        assertEq("aaaa", msgpack_unpack(<a461616161>));
+        assertEq("aaaa", msgpack_unpack(<db0000000461616161>));
+        assertEq(<61616161>, msgpack_unpack(<c60000000461616161>));
+        assertEq((1, 2, 3, 4), msgpack_unpack(<dd0000000401020304>));
+        assertEq({"a": 1, "b": 2}, msgpack_unpack(<df00000002a16101a16202>));
+        # empty values, also at the end of the data
+        assertEq("", msgpack_unpack(<a0>));
+        assertEq("", msgpack_unpack(<db00000000>));
+        assertEq(binary(), msgpack_unpack(<c400>));
+        assertEq((), msgpack_unpack(<dd00000000>));
+        assertEq({}, msgpack_unpack(<df00000000>));
+        MsgPackExtension ext = msgpack_unpack(<c70001>);
+        assertEq(binary(), ext.getData());
+        assertEq(<c70001>, msgpack_pack(ext));
+        # elements of the smallest size
+        assertEq((NOTHING, NOTHING, NOTHING), msgpack_unpack(<93c0c0c0>));
+        # text must be valid UTF-8
+        refused(<a2ff41>, "invalid UTF-8");
+        refused(<a141> + <a2c341>, "invalid UTF-8 behind a value");
+        # a map needs a string as each key
+        refused(<8101a161>, "integer key");
+        refused(<81c0c0>, "no key");
+    }
+
+    #! Memory that cannot be allocated for a binary value is an error
+    memoryTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_binary_reserve_over() is only in debug builds of the library");
+        }
+        foreach binary part in ((<c705010102030405>, <c4050102030405>)) {
+            assertTrue(exists msgpack_unpack(part));
+            call_function("dbg_fail_binary_reserve_over", 4);
+            on_exit call_function("dbg_fail_binary_reserve_over", 0);
+            assertThrows("UNPACK-ERROR", "allocation", sub () { auto x = msgpack_unpack(part); });
+        }
+    }
+
+    #! Extensions of Qore mode have the size of their data
+    extensionLengthTest() {
+        list<auto> values = (2026-12-28T01:02:03.000004+01:00, 5D + 3h, NULL, 1.5n, @nan@n, @inf@n, -@inf@n,
+            convert_encoding("abc", "ISO-8859-1"));
+        foreach auto value in (values) {
+            MsgPackExtension ext = msgpack_unpack(msgpack_pack(value, MSGPACK_QORE_MODE));
+            binary data = ext.getData();
+            string label = value.type() + " " + $#;
+            assertEq(sprintf("%y", value), sprintf("%y", msgpack_unpack(createPackedExt(ext.getExtType(), data),
+                MSGPACK_QORE_MODE)), label);
+            # a text and the digits of a number can have any length
+            if (value.typeCode() == NT_STRING || value == 1.5n) {
+                continue;
+            }
+            # one byte less
+            if (data) {
+                foreach binary rest in ((binary(), <0102030405060708>)) {
+                    assertThrows("UNPACK-ERROR", sub () {
+                        auto x = msgpack_unpack(createPackedExt(ext.getExtType(),
+                            data.substr(0, data.size() - 1)) + rest, MSGPACK_QORE_MODE);
+                    }, NOTHING, label + " shorter");
+                }
+            }
+            # one byte more
+            assertThrows("UNPACK-ERROR", sub () {
+                auto x = msgpack_unpack(createPackedExt(ext.getExtType(), data + <30>), MSGPACK_QORE_MODE);
+            }, NOTHING, label + " longer");
+        }
+        # a string without the byte for its encoding; a number with a precision and no digits
+        assertThrows("UNPACK-ERROR", sub () {
+            auto x = msgpack_unpack(createPackedExt(MSGPACK_EXT_QORE_STRING, binary()), MSGPACK_QORE_MODE);
+        });
+        assertThrows("UNPACK-ERROR", sub () {
+            auto x = msgpack_unpack(createPackedExt(MSGPACK_EXT_QORE_NUMBER, binary()), MSGPACK_QORE_MODE);
+        });
+        MsgPackExtension num = msgpack_unpack(msgpack_pack(1.5n, MSGPACK_QORE_MODE));
+        binary data = num.getData();
+        foreach int size in (xrange(1, 6)) {
+            assertThrows("UNPACK-ERROR", sub () {
+                auto x = msgpack_unpack(createPackedExt(MSGPACK_EXT_QORE_NUMBER, data.substr(0, size)) + <0102030405>,
+                    MSGPACK_QORE_MODE);
+            }, NOTHING, "number of " + size.toString() + " bytes");
+        }
+        # the precision has an upper limit of its own
+        assertEq(1.5n, msgpack_unpack(createPackedExt(MSGPACK_EXT_QORE_NUMBER, data.substr(0, 1) + <ffffffff>
+            + data.substr(5)), MSGPACK_QORE_MODE));
+        # a timestamp has 4, 8 or 12 bytes
+        foreach int size in (xrange(17)) {
+            if (size == 4 || size == 8 || size == 12) {
+                continue;
+            }
+            refused(createPackedExt(-1, binary(strmul("\0", size))), "timestamp of " + size.toString() + " bytes");
+        }
+    }
+
+    #! Each message that is cut is refused
+    truncatedTest() {
+        hash<auto> value = {
+            "string": "abc", "long": strmul("x", 300), "binary": <0102>, "list": (1, 2.5, True, NOTHING, {"a": "b"}),
+            "date": 2026-12-28T01:02:03.000004Z, "int": 1 << 40, "number": 1.25n, "null": NULL,
+        };
+        foreach int mode in ((MSGPACK_SIMPLE_MODE, MSGPACK_QORE_MODE)) {
+            binary data = msgpack_pack(value, mode);
+            assertEq(value.size(), msgpack_unpack(data, mode).size());
+            foreach int len in (xrange(1, data.size())) {
+                assertThrows("UNPACK-ERROR", sub () { auto x = msgpack_unpack(data.substr(0, len), mode); }, NOTHING,
+                    sprintf("%d bytes in mode %d", len, mode));
+            }
+        }
+    }
+
+    #! Arrays and maps can be nested up to a limit when they are packed and unpacked
+    nestingTest() {
+        const int Max = 256;
+        # an array with one element, and a map with the key "a"
+        foreach binary part in ((<91>, <81a161>)) {
+            string label = part.toHex();
+            binary data = binary();
+            map data += part, xrange(Max);
+            auto value = msgpack_unpack(data + <01>);
+            assertEq(data + <01>, msgpack_pack(value), label);
+            refused(data + part + <01>, label, "more than 256 nested arrays and maps");
+            # much deeper
+            map data += part, xrange(100000);
+            refused(data + <01>, label, "more than 256 nested arrays and maps");
+            value = part.size() == 1 ? (value,) : {"a": value};
+            foreach int mode in ((MSGPACK_SIMPLE_MODE, MSGPACK_QORE_MODE)) {
+                assertThrows("PACK-ERROR", "more than 256 nested lists and hashes",
+                    sub () { auto x = msgpack_pack(value, mode); }, NOTHING, label);
+            }
+        }
+        # values beside each other are not nested
+        list<auto> flat = map (($1,),), xrange(1000);
+        assertEq(flat, msgpack_unpack(msgpack_pack(flat)));
+    }
+
+    #! goes down to the end of the stack, and makes the calls at each level on the way back
+    /** @return the number of levels, and for each call how often there was not enough stack for it
+    */
+    private static list<int> onStack(list<code> calls) {
+        list<int> rv;
+        try {
+            rv = onStack(calls);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                rethrow;
+            }
+            rv = (0,) + (map 0, calls);
+        }
+        # the first levels are those that matter
+        if (++rv[0] <= 1000) {
+            foreach code call in (calls) {
+                try {
+                    call();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                        rethrow;
+                    }
+                    ++rv[$# + 1];
+                }
+            }
+        }
+        return rv;
+    }
+
+    stackTest() {
+        foreach binary part in ((<91>, <81a161>)) {
+            # one level and 256 levels
+            binary flat = part + <01>;
+            binary deep = binary();
+            map deep += part, xrange(256);
+            deep += <01>;
+            foreach int mode in ((MSGPACK_SIMPLE_MODE, MSGPACK_QORE_MODE)) {
+                string label = part.toHex() + ", mode " + mode;
+                auto flat_value = msgpack_unpack(flat, mode);
+                auto deep_value = msgpack_unpack(deep, mode);
+                int wrong = 0;
+                # (the values are not compared here, as a comparison checks the stack, too)
+                list<int> rv = onStack((
+                    sub () { if (msgpack_unpack(flat, mode).typeCode() != flat_value.typeCode()) { ++wrong; } },
+                    sub () { if (msgpack_unpack(deep, mode).typeCode() != flat_value.typeCode()) { ++wrong; } },
+                    sub () { if (msgpack_pack(flat_value, mode) != flat) { ++wrong; } },
+                    sub () { if (msgpack_pack(deep_value, mode) != deep) { ++wrong; } },
+                ));
+                assertGt(100, rv[0], label);
+                # each level is checked: where one level can be handled, 256 levels can be too many
+                assertGt(rv[1], rv[2], label + ": unpack");
+                assertGt(rv[3], rv[4], label + ": pack");
+                # far from the end there is enough stack
+                assertLt(rv[0], rv[2], label + ": unpack");
+                assertLt(rv[0], rv[4], label + ": pack");
+                assertEq(0, wrong, label);
+                assertEq(deep, msgpack_pack(msgpack_unpack(deep, mode), mode), label);
+            }
+        }
+    }
+
+    dateOffsetTest() {
+        # the UTC offset of a date can be at most that of "+99:99:99" each way
+        foreach int offset in (0, 3600, -3600, 86399, 86400, 362439, -362439) {
+            date d = msgpack_unpack(createPackedDate(offset), MSGPACK_QORE_MODE);
+            assertEq(offset, d.getUtcOffset(), sprintf("offset %d", offset));
+            assertEq(1970-01-01Z, d, sprintf("time with offset %d", offset));
+            assertEq(createPackedDate(offset), msgpack_pack(d, MSGPACK_QORE_MODE),
+                sprintf("round trip with offset %d", offset));
+        }
+        MsgPack mp(MSGPACK_QORE_MODE);
+        foreach int offset in (362440, -362440, 0x7fffffff, -0x80000000) {
+            string desc = sprintf("invalid UTC offset %d in a date; expecting an offset from -362439 to 362439 "
+                "seconds", offset);
+            binary b = createPackedDate(offset);
+            hash<ExceptionInfo> ex = getUnpackError(b, MSGPACK_QORE_MODE);
+            assertEq("UNPACK-ERROR", ex.err);
+            assertEq(desc, ex.desc);
+            assertNothing(ex.next);
+            assertThrows("UNPACK-ERROR", desc, \mp.unpack(), b);
+            # also in a list, after another value, and in a hash
+            foreach binary data in ((<92> + msgpack_pack(1) + b, <81a178> + b)) {
+                ex = getUnpackError(data, MSGPACK_QORE_MODE);
+                assertEq("UNPACK-ERROR", ex.err);
+                assertEq(desc, ex.desc);
+            }
+        }
     }
 
     timestampTest() {

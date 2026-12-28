@@ -192,7 +192,7 @@ namespace msgpack;
     @throw ENCODING-CONVERSION-ERROR a string cannot be converted to UTF-8 in
     @ref msgpack_simple_mode "simple mode"; only this exception is raised
     @throw INVALID-MODE passed operation mode is invalid
-    @throw PACK-ERROR packing failed
+    @throw PACK-ERROR packing failed, or there are too many nested lists and hashes (see @ref msgpack_nesting)
 
     @par Example:
     @code{.py}
@@ -233,7 +233,9 @@ hash example = {"compact": True, "schema": 0};
     default character encoding; only this exception is raised
     @throw INVALID-MODE passed operation mode is invalid
     @throw UNPACK-ERROR unpacking failed, or a map key contains a NUL character, which a Qore hash key cannot hold;
-    a key is never cut at a NUL character
+    a key is never cut at a NUL character; also if a date has a UTC offset beyond the limit (see
+    @ref msgpack_ext_date), if a length does not fit the size of the data, or if there are too many nested arrays and
+    maps (see @ref msgpack_nesting)
 
     @par Example:
     @code{.py}

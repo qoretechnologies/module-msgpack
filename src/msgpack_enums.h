@@ -33,6 +33,9 @@
 
 namespace msgpack {
 
+//! The largest number of arrays and maps in each other, for packing and unpacking
+static constexpr int MSGPACK_MAX_DEPTH = 256;
+
 enum OperationMode {
     MSGPACK_SIMPLE_MODE = 0,
     MSGPACK_QORE_MODE = 1,
