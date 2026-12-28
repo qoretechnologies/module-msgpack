@@ -40,17 +40,26 @@
 namespace msgpack {
 namespace intern {
 
+//! Checks the size of a string, binary value or extension, or the number of elements of a list or hash
+/** The format has 32 bits for it.
+
+    @return the size
+
+    @throw MsgPackException the size is too large; nothing of the value is written then
+*/
+DLLLOCAL uint32_t check_size(size_t size);
+
 //-----------------------------
 // Raw value writing functions
 //-----------------------------
 
-DLLLOCAL inline void msgpack_pack_binary(mpack_writer_t* writer, const char* value, uint32_t size) {
+DLLLOCAL inline void msgpack_pack_binary(mpack_writer_t* writer, const char* value, size_t size) {
     // do not pass nullptr to mpack_write_bin() or it will assert
     if (!value) {
         assert(!size);
         value = "";
     }
-    mpack_write_bin(writer, value, size);
+    mpack_write_bin(writer, value, check_size(size));
 }
 
 DLLLOCAL inline void msgpack_pack_bool(mpack_writer_t* writer, bool value) {
@@ -69,13 +78,13 @@ DLLLOCAL inline void msgpack_pack_nil(mpack_writer_t* writer) {
     mpack_write_nil(writer);
 }
 
-DLLLOCAL inline void msgpack_pack_utf8(mpack_writer_t* writer, const char* value, uint32_t size) {
+DLLLOCAL inline void msgpack_pack_utf8(mpack_writer_t* writer, const char* value, size_t size) {
     // do not pass nullptr to mpack_write_utf8() or it will assert
     if (!value) {
         assert(!size);
         value = "";
     }
-    mpack_write_utf8(writer, value, size);
+    mpack_write_utf8(writer, value, check_size(size));
 }
 
 

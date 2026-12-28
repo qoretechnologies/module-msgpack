@@ -26,6 +26,21 @@ mp.setOperationMode(MSGPACK_SIMPLE_MODE);
     | @ref msgpack::MSGPACK_SIMPLE_MODE "MSGPACK_SIMPLE_MODE" | simple mode | 0
     | @ref msgpack::MSGPACK_QORE_MODE "MSGPACK_QORE_MODE" | qore mode | 1
 
+    @section msgpack_several_values Several Values
+
+    MessagePack data can have several values, one after the other.  One value is returned as it is; if there are more, a
+    list of all of them is returned:
+    @code{.py}
+msgpack_unpack(<01>);         # 1
+msgpack_unpack(<010203>);     # (1, 2, 3)
+msgpack_unpack(<910102>);     # ((1,), 2)
+    @endcode
+
+    The result does not tell a list as the only value from several values: \c <920102> is a list with 1 and 2, and it is
+    returned as the same list as \c <0102>.  A sender that sends one value at a time packs it with one call of
+    @ref msgpack::msgpack_pack "msgpack_pack()"; where a program reads from a stream, it has to know where each value
+    ends, for example by a size before the value.
+
     @section msgpack_nesting Nesting
 
     In both modes, lists and hashes (arrays and maps in MessagePack) can be nested up to 256 levels. More levels raise

@@ -26,6 +26,8 @@ class MsgPackTest inherits QUnit::Test {
         addTestCase("Map key test", \mapKeyTest());
         addTestCase("Date offset test", \dateOffsetTest());
         addTestCase("Pack error test", \packErrorTest());
+        addTestCase("Pack size test", \packSizeTest());
+        addTestCase("Several values test", \severalValuesTest());
         addTestCase("Length test", \lengthTest());
         addTestCase("Memory test", \memoryTest());
         addTestCase("Extension length test", \extensionLengthTest());
@@ -824,6 +826,91 @@ class MsgPackTest inherits QUnit::Test {
         assertNothing(ex.next);
     }
 
+    severalValuesTest() {
+        # data, result
+        list<list<auto>> values = (
+            (<01>, 1),
+            (<010203>, (1, 2, 3)),
+            (<9101>, (1,)),
+            (<910102>, ((1,), 2)),
+            (<01910291>+<03>, (1, (2,), (3,))),
+            (<9090>, ((), ())),
+            (<c00102>, (NOTHING, 1, 2)),
+            (<01c0>, (1, NOTHING)),
+            (<c0c0>, (NOTHING, NOTHING)),
+            (<80>, {}),
+            (<8080>, ({}, {})),
+            (<a16102c3>, ("a", 2, True)),
+        );
+        foreach list<auto> i in (values) {
+            foreach int mode in ((MSGPACK_SIMPLE_MODE, MSGPACK_QORE_MODE)) {
+                assertEq(i[1], msgpack_unpack(i[0], mode), sprintf("%y", i[0]));
+                assertEq(i[1], (new MsgPack(mode)).unpack(i[0]), sprintf("class, %y", i[0]));
+            }
+        }
+        assertNothing(msgpack_unpack(<c0>));
+
+        # many values, each packed by a call of its own
+        list<auto> all = map ("a": $1, "b": ($1, "x")), xrange(1000);
+        assertEq(all, msgpack_unpack((foldl $1 + $2, (map msgpack_pack($1), all))));
+
+        # an error in any of them: no value is returned
+        foreach binary data in ((<01c1>, <0192ff>, <0102a5>, <c1c1>, <9101c1>)) {
+            hash<ExceptionInfo> ex;
+            try {
+                auto x = msgpack_unpack(data);
+                fail(sprintf("%y gives %y", data, x));
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("UNPACK-ERROR", ex.err, sprintf("%y", data));
+            assertNothing(ex.next);
+        }
+        # a Qore exception for the second value: a map key with a NUL character
+        assertThrows("UNPACK-ERROR", "NUL", \msgpack_unpack(), (<0181a16101> + <81a1000101>,));
+    }
+
+    packSizeTest() {
+        # a debug build takes the limit of 4 GiB from here
+        setenv("QORE_MSGPACK_TEST_MAX_SIZE", "20");
+        on_exit unsetenv("QORE_MSGPACK_TEST_MAX_SIZE");
+        try {
+            binary data = msgpack_pack(strmul("x", 21));
+            assertGt(21, data.size());
+            testSkip("the limit can only be set in a debug build of the module");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PACK-ERROR", ex.err);
+            assertRegex("up to 20 bytes.*not 21", ex.desc);
+        }
+        string str = strmul("x", 21);
+        list<auto> l = map $1, xrange(21);
+        hash<auto> large = {
+            "string": str,
+            "string in another encoding": convert_encoding(str, "ISO-8859-1"),
+            "binary": binary(str),
+            "extension": new MsgPackExtension(1, binary(str)),
+            "list": l,
+            "hash": (map {$1.toString(): 1}, l),
+            "key": (map {$1: 1}, (str,)),
+            "in a list": (1, str),
+        };
+        foreach hash<auto> i in (large.pairIterator()) {
+            foreach int mode in ((MSGPACK_SIMPLE_MODE, MSGPACK_QORE_MODE)) {
+                assertThrows("PACK-ERROR", "not 2[12]", \msgpack_pack(), (i.value, mode), i.key);
+            }
+        }
+        # the limit itself
+        str = strmul("x", 20);
+        l = map $1, xrange(20);
+        foreach auto value in ((str, binary(str), l, (map {$1.toString(): 1}, l), (map {$1: $1}, (str,)))) {
+            assertEq(value, msgpack_unpack(msgpack_pack(value)));
+        }
+        # in Qore mode, a string in another encoding has one byte more
+        str = convert_encoding(str, "ISO-8859-1");
+        assertEq(str, msgpack_unpack(msgpack_pack(str)));
+        assertThrows("PACK-ERROR", "not 21", \msgpack_pack(), (str, MSGPACK_QORE_MODE));
+    }
+
     packErrorTest() {
         # a string that cannot be converted to UTF-8 raises only the conversion error
         string bad = binary_to_string(<d8000041>, "UTF-16BE");
@@ -833,6 +920,16 @@ class MsgPackTest inherits QUnit::Test {
         ex = getPackError({"a": (1, bad)});
         assertEq("ENCODING-CONVERSION-ERROR", ex.err);
         assertNothing(ex.next);
+
+        # a list ends at its first element with an error: the second one would raise another exception
+        MsgPackExtension gone(1, <00>);
+        list<auto> two = (bad, gone);
+        delete gone;
+        foreach auto value in ((two, {"a": two}, (1, two, two))) {
+            ex = getPackError(value);
+            assertEq("ENCODING-CONVERSION-ERROR", ex.err);
+            assertNothing(ex.next);
+        }
 
         # a deleted extension object raises only the error of the object
         MsgPackExtension ext(1, <00>);

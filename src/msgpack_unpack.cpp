@@ -343,10 +343,7 @@ QoreValue msgpack_unpack_value(mpack_reader_t* reader, OperationMode mode, int d
 
 QoreValue msgpack_unpack(const BinaryNode* data, OperationMode mode, ExceptionSink* xsink) {
     assert(xsink);
-    ValueHolder unpacked(xsink);
-    const char* dataCheck = nullptr;
     const char* buffer = static_cast<const char*>(data->getPtr());
-    size_t remaining = 0;
     size_t size = data->size();
     mpack_reader_t reader;
 
@@ -358,24 +355,16 @@ QoreValue msgpack_unpack(const BinaryNode* data, OperationMode mode, ExceptionSi
     mpack_reader_init_data(&reader, buffer, size);
     MpackReaderHelper reader_helper(reader);
 
-    // unpack the data
-    do {
-        QoreValue node = msgpack_unpack_value(&reader, mode, 0, xsink);
-        if (*unpacked) {
-            ReferenceHolder<QoreListNode> list(xsink);
-            if (unpacked->getType() == NT_LIST)
-                list = unpacked.release().get<QoreListNode>();
-            else
-                list = new QoreListNode(autoTypeInfo);
-            list->push(node, xsink);
-            unpacked = list.release();
-        }
-        else {
-            unpacked = node;
-        }
-        remaining = mpack_reader_remaining(&reader, &dataCheck);
+    // unpack the first value, and all others if there are more; after an error, nothing remains
+    ValueHolder unpacked(msgpack_unpack_value(&reader, mode, 0, xsink), xsink);
+    if (mpack_reader_remaining(&reader, nullptr)) {
+        ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), xsink);
+        list->push(unpacked.release(), xsink);
+        do {
+            list->push(msgpack_unpack_value(&reader, mode, 0, xsink), xsink);
+        } while (mpack_reader_remaining(&reader, nullptr));
+        unpacked = list.release();
     }
-    while (remaining && dataCheck);
 
     // finish reading
     mpack_error_t result = reader_helper.destroy();
