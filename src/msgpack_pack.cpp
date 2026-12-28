@@ -31,6 +31,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 
 // qore
@@ -44,6 +45,21 @@
 
 namespace msgpack {
 namespace intern {
+
+uint32_t check_size(size_t size) {
+    size_t max_size = UINT32_MAX;
+#ifdef DEBUG
+    // the tests set a smaller limit
+    if (const char* test_size = getenv("QORE_MSGPACK_TEST_MAX_SIZE")) {
+        max_size = strtoul(test_size, nullptr, 10);
+    }
+#endif
+    if (size > max_size) {
+        throw MsgPackExceptionMaker("a string, a binary value or an extension can have up to %zu bytes, and a list or "
+            "a hash up to as many elements, not %zu", max_size, size);
+    }
+    return static_cast<uint32_t>(size);
+}
 
 //-------------------------------------
 // Qore nodes/values writing functions
@@ -66,7 +82,7 @@ void msgpack_pack_qore_date(mpack_writer_t* writer, const DateTimeNode* value, O
             else {
                 QoreString str;
                 value->format(str, "IF");
-                msgpack_pack_utf8(writer, str.c_str(), static_cast<uint32_t>(str.size()));
+                msgpack_pack_utf8(writer, str.c_str(), str.size());
             }
             break;
         }
@@ -103,10 +119,9 @@ void msgpack_pack_qore_hash(mpack_writer_t* writer, const QoreHashNode* value, O
     if (check_depth(writer, depth, xsink)) {
         return;
     }
-    qore_size_t size = value->size();
 
     // start map writing
-    mpack_start_map(writer, static_cast<uint32_t>(size));
+    mpack_start_map(writer, check_size(value->size()));
 
     // write map elements
     HashIterator it(const_cast<QoreHashNode*>(value));
@@ -141,7 +156,7 @@ void msgpack_pack_qore_list(mpack_writer_t* writer, QoreValue value, OperationMo
     size_t size = listNode->size();
 
     // start array writing
-    mpack_start_array(writer, static_cast<uint32_t>(size));
+    mpack_start_array(writer, check_size(size));
 
     // write array elements
     for (size_t i = 0; i < size; i++) {

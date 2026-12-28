@@ -227,7 +227,8 @@ hash example = {"compact": True, "schema": 0};
     @param data data to unpack
     @param mode operation mode
 
-    @returns unpacked Qore value
+    @returns unpacked Qore value; if there are several values in the data, a list of them (see
+    @ref msgpack_several_values)
 
     @throw ENCODING-CONVERSION-ERROR a map key in @ref msgpack_qore_mode "Qore mode" cannot be converted to the
     default character encoding; only this exception is raised

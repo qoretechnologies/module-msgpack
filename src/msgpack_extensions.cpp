@@ -36,6 +36,7 @@
 // module sources
 #include "MsgPackException.h"
 #include "msgpack_enums.h"
+#include "msgpack_pack.h"
 
 namespace msgpack {
 namespace intern {
@@ -115,7 +116,7 @@ void msgpack_pack_ext_date(mpack_writer_t* writer, const DateTimeNode* date) {
 }
 
 void msgpack_pack_ext_ext(mpack_writer_t* writer, const MsgPackExtension* ext) {
-    uint32_t size = ext->getSize();
+    uint32_t size = check_size(ext->getSize());
 
     mpack_start_ext(writer, ext->getType(), size);
     mpack_write_bytes(writer, ext->getBuffer(), size);
@@ -166,7 +167,7 @@ void msgpack_pack_ext_number(mpack_writer_t* writer, const QoreNumberNode* numbe
 }
 
 void msgpack_pack_ext_string(mpack_writer_t* writer, const QoreString* str) {
-    uint32_t size = str->size() + 1;
+    uint32_t size = check_size(str->size() + 1);
     char enc = (char) getEncodingId(str->getEncoding());
 
     mpack_start_ext(writer, (int8_t) MSGPACK_EXT_QORE_STRING, size);
