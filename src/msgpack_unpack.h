@@ -40,13 +40,18 @@
 namespace msgpack {
 namespace intern {
 
-DLLLOCAL QoreListNode* msgpack_unpack_array(mpack_reader_t* reader, mpack_tag_t tag, OperationMode mode, ExceptionSink* xsink);
+DLLLOCAL QoreListNode* msgpack_unpack_array(mpack_reader_t* reader, mpack_tag_t tag, OperationMode mode, int depth,
+    ExceptionSink* xsink);
 DLLLOCAL BinaryNode* msgpack_unpack_binary(mpack_reader_t* reader, mpack_tag_t tag, ExceptionSink* xsink);
 DLLLOCAL AbstractQoreNode* msgpack_unpack_ext(mpack_reader_t* reader, mpack_tag_t tag, OperationMode mode, ExceptionSink* xsink);
-DLLLOCAL QoreHashNode* msgpack_unpack_map(mpack_reader_t* reader, mpack_tag_t tag, OperationMode mode, ExceptionSink* xsink);
+DLLLOCAL QoreHashNode* msgpack_unpack_map(mpack_reader_t* reader, mpack_tag_t tag, OperationMode mode, int depth,
+    ExceptionSink* xsink);
 DLLLOCAL QoreStringNode* msgpack_unpack_string(mpack_reader_t* reader, mpack_tag_t tag, ExceptionSink* xsink);
 
-DLLLOCAL QoreValue msgpack_unpack_value(mpack_reader_t* reader, OperationMode mode, ExceptionSink* xsink);
+//! Unpacks one value
+/** @param depth the number of arrays and maps that the value is in
+*/
+DLLLOCAL QoreValue msgpack_unpack_value(mpack_reader_t* reader, OperationMode mode, int depth, ExceptionSink* xsink);
 
 DLLLOCAL QoreValue msgpack_unpack(const BinaryNode* data, OperationMode mode, ExceptionSink* xsink);
 

@@ -87,15 +87,21 @@ DLLLOCAL void msgpack_pack_qore_binary(mpack_writer_t* writer, const BinaryNode*
 DLLLOCAL void msgpack_pack_qore_bool(mpack_writer_t* writer, QoreValue value);
 DLLLOCAL void msgpack_pack_qore_date(mpack_writer_t* writer, const DateTimeNode* value, OperationMode mode);
 DLLLOCAL void msgpack_pack_qore_float(mpack_writer_t* writer, QoreValue value);
-DLLLOCAL void msgpack_pack_qore_hash(mpack_writer_t* writer, const QoreHashNode* value, OperationMode mode, ExceptionSink* xsink);
+DLLLOCAL void msgpack_pack_qore_hash(mpack_writer_t* writer, const QoreHashNode* value, OperationMode mode, int depth,
+    ExceptionSink* xsink);
 DLLLOCAL void msgpack_pack_qore_int(mpack_writer_t* writer, QoreValue value);
-DLLLOCAL void msgpack_pack_qore_list(mpack_writer_t* writer, QoreValue value, OperationMode mode, ExceptionSink* xsink);
+DLLLOCAL void msgpack_pack_qore_list(mpack_writer_t* writer, QoreValue value, OperationMode mode, int depth,
+    ExceptionSink* xsink);
 DLLLOCAL void msgpack_pack_qore_nothing(mpack_writer_t* writer);
 DLLLOCAL void msgpack_pack_qore_null(mpack_writer_t* writer, OperationMode mode);
 DLLLOCAL void msgpack_pack_qore_number(mpack_writer_t* writer, const QoreNumberNode* value, OperationMode mode);
 DLLLOCAL void msgpack_pack_qore_string(mpack_writer_t* writer, const QoreString* value, OperationMode mode, ExceptionSink* xsink);
 
-DLLLOCAL void msgpack_pack_qore_value(mpack_writer_t* writer, QoreValue value, OperationMode mode, ExceptionSink* xsink);
+//! Packs one value
+/** @param depth the number of lists and hashes that the value is in
+*/
+DLLLOCAL void msgpack_pack_qore_value(mpack_writer_t* writer, QoreValue value, OperationMode mode, int depth,
+    ExceptionSink* xsink);
 
 
 //-----------------------

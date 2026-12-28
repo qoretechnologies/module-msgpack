@@ -102,14 +102,82 @@ static std::string get_nul_key_desc(const QoreString& key, const char* nul) {
     return desc.c_str();
 }
 
-QoreListNode* msgpack_unpack_array(mpack_reader_t* reader, mpack_tag_t tag, OperationMode mode, ExceptionSink* xsink) {
+//! Returns the number of bytes that are left in the message; 0 after an error
+static size_t get_left(const mpack_reader_t* reader) {
+    return static_cast<size_t>(reader->end - reader->data);
+}
+
+//! Puts the reader in an error state if the rest of the message cannot hold the given number of elements
+/** @param reader the reader
+    @param count the number of elements
+    @param min_size the smallest size of one element in bytes
+
+    @return 0 for OK, -1 for an error
+*/
+static int check_count(mpack_reader_t* reader, uint32_t count, size_t min_size) {
+    if (count > get_left(reader) / min_size) {
+        mpack_reader_flag_error(reader, mpack_error_invalid);
+        return -1;
+    }
+    return 0;
+}
+
+//! Checks the nesting level of an array or a map, and if the thread has enough stack for it
+/** @return 0 for OK, -1 for an exception; the reader is in an error state then
+*/
+static int check_depth(mpack_reader_t* reader, int depth, ExceptionSink* xsink) {
+    if (depth > MSGPACK_MAX_DEPTH) {
+        throw MsgPackExceptionMaker("the data has more than %d nested arrays and maps", MSGPACK_MAX_DEPTH);
+    }
+    if (q_check_stack(xsink)) {
+        mpack_reader_flag_error(reader, mpack_error_data);
+        return -1;
+    }
+    return 0;
+}
+
+//! Reads the given number of bytes into a new binary value
+/** @return the value, or nullptr if the message has fewer bytes, or if there is not enough memory; the reader is in an
+    error state then
+*/
+static BinaryNode* read_binary(mpack_reader_t* reader, uint32_t size) {
+    // the message is in memory: nothing is allocated for a size that is greater than the rest of it
+    const char* data = mpack_read_bytes_inplace(reader, size);
+    if (mpack_reader_error(reader) != mpack_ok) {
+        return nullptr;
+    }
+    SimpleRefHolder<BinaryNode> bin(new BinaryNode);
+    if (size) {
+        if (bin->preallocate(size)) {
+            mpack_reader_flag_error(reader, mpack_error_memory);
+            return nullptr;
+        }
+        memcpy(const_cast<void*>(bin->getPtr()), data, size);
+    }
+    return bin.release();
+}
+
+QoreListNode* msgpack_unpack_array(mpack_reader_t* reader, mpack_tag_t tag, OperationMode mode, int depth,
+        ExceptionSink* xsink) {
+    if (check_depth(reader, depth, xsink)) {
+        return nullptr;
+    }
+
     // prepare list
     ReferenceHolder<QoreListNode> list(new QoreListNode, xsink);
 
-    // read all elements
+    // read all elements; each one has at least one byte
     uint32_t size = mpack_tag_array_count(&tag);
+    if (check_count(reader, size, 1)) {
+        return nullptr;
+    }
     for (uint32_t i = 0; i < size; i++) {
-        list->push(msgpack_unpack_value(reader, mode, xsink), xsink);
+        ValueHolder value(msgpack_unpack_value(reader, mode, depth, xsink), xsink);
+        if (*xsink || mpack_reader_error(reader) != mpack_ok) {
+            mpack_reader_flag_error(reader, mpack_error_data);
+            return nullptr;
+        }
+        list->push(value.release(), xsink);
     }
 
     mpack_done_array(reader);
@@ -117,15 +185,7 @@ QoreListNode* msgpack_unpack_array(mpack_reader_t* reader, mpack_tag_t tag, Oper
 }
 
 BinaryNode* msgpack_unpack_binary(mpack_reader_t* reader, mpack_tag_t tag, ExceptionSink* xsink) {
-    uint32_t size = mpack_tag_bin_length(&tag);
-
-    // prepare binary node
-    SimpleRefHolder<BinaryNode> bin(new BinaryNode);
-    bin->preallocate(size);
-
-    // read binary
-    mpack_read_bytes(reader, static_cast<char*>(const_cast<void*>(bin->getPtr())), size);
-
+    SimpleRefHolder<BinaryNode> bin(read_binary(reader, mpack_tag_bin_length(&tag)));
     mpack_done_bin(reader);
     return bin.release();
 }
@@ -138,12 +198,13 @@ AbstractQoreNode* msgpack_unpack_ext(mpack_reader_t* reader, mpack_tag_t tag, Op
                 return msgpack_unpack_ext_timestamp(reader, tag, xsink);
 
             // otherwise unpack as an extension object
-            uint32_t size = mpack_tag_ext_length(&tag);
-            SimpleRefHolder<BinaryNode> bin(new BinaryNode);
-            bin->preallocate(size);
-            mpack_read_bytes(reader, (char*) bin->getPtr(), size);
+            SimpleRefHolder<BinaryNode> bin(read_binary(reader, mpack_tag_ext_length(&tag)));
             mpack_done_ext(reader);
-            return new QoreObject(QC_MSGPACKEXTENSION, getProgram(), new MsgPackExtension(mpack_tag_ext_exttype(&tag), bin.release()));
+            if (!bin) {
+                return nullptr;
+            }
+            return new QoreObject(QC_MSGPACKEXTENSION, getProgram(),
+                new MsgPackExtension(mpack_tag_ext_exttype(&tag), bin.release()));
         }
         case MSGPACK_QORE_MODE: {
             switch (mpack_tag_ext_exttype(&tag)) {
@@ -173,19 +234,30 @@ AbstractQoreNode* msgpack_unpack_ext(mpack_reader_t* reader, mpack_tag_t tag, Op
     return nullptr;
 }
 
-QoreHashNode* msgpack_unpack_map(mpack_reader_t* reader, mpack_tag_t tag, OperationMode mode, ExceptionSink* xsink) {
+QoreHashNode* msgpack_unpack_map(mpack_reader_t* reader, mpack_tag_t tag, OperationMode mode, int depth,
+        ExceptionSink* xsink) {
+    if (check_depth(reader, depth, xsink)) {
+        return nullptr;
+    }
+
     // prepare hash
     ReferenceHolder<QoreHashNode> hash(new QoreHashNode, xsink);
 
-    // read all elements
+    // read all elements; each key and each value has at least one byte
     uint32_t size = mpack_tag_map_count(&tag);
+    if (check_count(reader, size, 2)) {
+        return nullptr;
+    }
     for (uint32_t i = 0; i < size; i++) {
         // read key and value
-        ValueHolder key(msgpack_unpack_value(reader, mode, xsink), xsink);
-        ValueHolder value(msgpack_unpack_value(reader, mode, xsink), xsink);
+        ValueHolder key(msgpack_unpack_value(reader, mode, depth, xsink), xsink);
+        ValueHolder value(xsink);
+        if (!*xsink && mpack_reader_error(reader) == mpack_ok) {
+            value = msgpack_unpack_value(reader, mode, depth, xsink);
+        }
 
         // check key and value
-        if (!(*key || *value) || key->getType() != NT_STRING) {
+        if (*xsink || mpack_reader_error(reader) != mpack_ok || key->getType() != NT_STRING) {
             mpack_reader_flag_error(reader, mpack_error_data);
             break;
         }
@@ -217,28 +289,22 @@ QoreHashNode* msgpack_unpack_map(mpack_reader_t* reader, mpack_tag_t tag, Operat
 QoreStringNode* msgpack_unpack_string(mpack_reader_t* reader, mpack_tag_t tag, ExceptionSink* xsink) {
     uint32_t size = mpack_tag_str_length(&tag);
 
-    // prepare string node and buffer for reading
-    SimpleRefHolder<QoreStringNode> str(new QoreStringNode);
-    str->allocate(size+1);
-    qore_size_t allocated = str->capacity();
-    char* buffer = str->giveBuffer();
-
-    // read string
-    mpack_read_utf8(reader, buffer, size);
-    buffer[size] = '\0';
-    str->set(buffer, size, allocated, QCS_UTF8);
-
+    // the message is in memory: nothing is allocated for a size that is greater than the rest of it
+    const char* data = mpack_read_utf8_inplace(reader, size);
     mpack_done_str(reader);
-    return str.release();
+    if (mpack_reader_error(reader) != mpack_ok) {
+        return nullptr;
+    }
+    return new QoreStringNode(data, size, QCS_UTF8);
 }
 
 
-QoreValue msgpack_unpack_value(mpack_reader_t* reader, OperationMode mode, ExceptionSink* xsink) {
+QoreValue msgpack_unpack_value(mpack_reader_t* reader, OperationMode mode, int depth, ExceptionSink* xsink) {
     mpack_tag_t tag = mpack_read_tag(reader);
 
     switch (mpack_tag_type(&tag)) {
         case mpack_type_array:
-            return msgpack_unpack_array(reader, tag, mode, xsink);
+            return msgpack_unpack_array(reader, tag, mode, depth + 1, xsink);
         case mpack_type_bin:
             return msgpack_unpack_binary(reader, tag, xsink);
         case mpack_type_bool:
@@ -252,7 +318,7 @@ QoreValue msgpack_unpack_value(mpack_reader_t* reader, OperationMode mode, Excep
         case mpack_type_int:
             return mpack_tag_int_value(&tag);
         case mpack_type_map:
-            return msgpack_unpack_map(reader, tag, mode, xsink);
+            return msgpack_unpack_map(reader, tag, mode, depth + 1, xsink);
         case mpack_type_nil:
             return QoreValue();
         case mpack_type_str:
@@ -294,7 +360,7 @@ QoreValue msgpack_unpack(const BinaryNode* data, OperationMode mode, ExceptionSi
 
     // unpack the data
     do {
-        QoreValue node = msgpack_unpack_value(&reader, mode, xsink);
+        QoreValue node = msgpack_unpack_value(&reader, mode, 0, xsink);
         if (*unpacked) {
             ReferenceHolder<QoreListNode> list(xsink);
             if (unpacked->getType() == NT_LIST)

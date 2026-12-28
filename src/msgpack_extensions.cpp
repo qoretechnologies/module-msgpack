@@ -30,8 +30,8 @@
 // std
 #include <cmath>
 #include <cstdint>
-#include <memory>
 #include <limits>
+#include <string>
 
 // module sources
 #include "MsgPackException.h"
@@ -190,6 +190,18 @@ void msgpack_pack_ext_timestamp(mpack_writer_t* writer, const DateTimeNode* date
 // Extension unpacking functions
 //-------------------------------
 
+//! Reads the first byte of an extension, which says what follows
+/** @return 0 for OK, -1 if there is none; the reader is in an error state then
+*/
+static int read_first_byte(mpack_reader_t* reader, mpack_tag_t tag, char& byte) {
+    if (!mpack_tag_ext_length(&tag)) {
+        mpack_reader_flag_error(reader, mpack_error_data);
+        return -1;
+    }
+    mpack_read_bytes(reader, &byte, 1);
+    return mpack_reader_error(reader) == mpack_ok ? 0 : -1;
+}
+
 AbstractQoreNode* msgpack_unpack_ext_timestamp(mpack_reader_t* reader, mpack_tag_t tag, ExceptionSink* xsink) {
     mpack_timestamp_t timestamp = mpack_read_timestamp(reader, mpack_tag_ext_length(&tag));
     return DateTimeNode::makeAbsolute(nullptr, timestamp.seconds, timestamp.nanoseconds / 1000);
@@ -201,7 +213,16 @@ AbstractQoreNode* msgpack_unpack_ext_date(mpack_reader_t* reader, mpack_tag_t ta
 
     // find out if the date is absolute or relative
     char absolute;
-    mpack_read_bytes(reader, &absolute, 1);
+    if (read_first_byte(reader, tag, absolute)) {
+        return nullptr;
+    }
+
+    // the size must be that of the parts that are read
+    size_t size = 1 + (absolute == 1 ? sizeof(int64_t) + 2 * sizeof(int32_t) : 7 * sizeof(int32_t));
+    if (mpack_tag_ext_length(&tag) != size) {
+        mpack_reader_flag_error(reader, mpack_error_data);
+        return nullptr;
+    }
 
     if (absolute == 1) {
         mpack_read_bytes(reader, bytes, sizeof(int64_t));
@@ -250,6 +271,10 @@ AbstractQoreNode* msgpack_unpack_ext_date(mpack_reader_t* reader, mpack_tag_t ta
 }
 
 AbstractQoreNode* msgpack_unpack_ext_null(mpack_reader_t* reader, mpack_tag_t tag, ExceptionSink* xsink) {
+    if (mpack_tag_ext_length(&tag) != 0) {
+        mpack_reader_flag_error(reader, mpack_error_data);
+        return nullptr;
+    }
     mpack_done_ext(reader);
     return null();
 }
@@ -257,7 +282,13 @@ AbstractQoreNode* msgpack_unpack_ext_null(mpack_reader_t* reader, mpack_tag_t ta
 AbstractQoreNode* msgpack_unpack_ext_number(mpack_reader_t* reader, mpack_tag_t tag, ExceptionSink* xsink) {
     // read number type
     char numberType;
-    mpack_read_bytes(reader, &numberType, 1);
+    if (read_first_byte(reader, tag, numberType)) {
+        return nullptr;
+    }
+    if (numberType != MSGPACK_NUMBER_NORM && mpack_tag_ext_length(&tag) != 1) {
+        mpack_reader_flag_error(reader, mpack_error_data);
+        return nullptr;
+    }
 
     // read/prepare number
     SimpleRefHolder<QoreNumberNode> result;
@@ -287,12 +318,14 @@ AbstractQoreNode* msgpack_unpack_ext_number(mpack_reader_t* reader, mpack_tag_t 
             uint32_t prec = mpack_load_u32(bytes);
 
             // read number string
-            std::unique_ptr<char[]> str(new char[size+1]);
-            mpack_read_bytes(reader, str.get(), size);
-            str[size] = '\0';
+            const char* data = mpack_read_bytes_inplace(reader, size);
+            if (mpack_reader_error(reader) != mpack_ok) {
+                return nullptr;
+            }
+            std::string str(data, size);
 
             // prepare result number
-            result = new QoreNumberNode(str.get(), prec);
+            result = new QoreNumberNode(str.c_str(), prec);
             break;
         }
         default:
@@ -306,31 +339,21 @@ AbstractQoreNode* msgpack_unpack_ext_number(mpack_reader_t* reader, mpack_tag_t 
 }
 
 AbstractQoreNode* msgpack_unpack_ext_string(mpack_reader_t* reader, mpack_tag_t tag, ExceptionSink* xsink) {
-    uint32_t size = mpack_tag_ext_length(&tag);
-    if (size < 1) {
-        mpack_reader_flag_error(reader, mpack_error_data);
-        // TODO add xsink exception
+    // get encoding
+    char encId;
+    if (read_first_byte(reader, tag, encId)) {
         return nullptr;
     }
+    const QoreEncoding* enc = msgpack::getEncodingFromId(static_cast<msgpack::EncodingId>(encId));
 
-    // get encoding
-    char encId[1];
-    mpack_read_bytes(reader, encId, 1);
-    const QoreEncoding* enc = msgpack::getEncodingFromId(static_cast<msgpack::EncodingId>(*encId));
-
-    // prepare string node and buffer for reading
-    SimpleRefHolder<QoreStringNode> str(new QoreStringNode);
-    str->allocate(size--);
-    qore_size_t allocated = str->capacity();
-    char* buffer = str->giveBuffer();
-
-    // read string
-    mpack_read_bytes(reader, buffer, size);
-    buffer[size] = '\0';
-    str->set(buffer, size, allocated, enc);
-
+    // the message is in memory: nothing is allocated for a size that is greater than the rest of it
+    uint32_t size = mpack_tag_ext_length(&tag) - 1;
+    const char* data = mpack_read_bytes_inplace(reader, size);
     mpack_done_ext(reader);
-    return str.release();
+    if (mpack_reader_error(reader) != mpack_ok) {
+        return nullptr;
+    }
+    return new QoreStringNode(data, size, enc);
 }
 
 } // namespace intern

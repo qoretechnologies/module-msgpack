@@ -26,6 +26,12 @@ mp.setOperationMode(MSGPACK_SIMPLE_MODE);
     | @ref msgpack::MSGPACK_SIMPLE_MODE "MSGPACK_SIMPLE_MODE" | simple mode | 0
     | @ref msgpack::MSGPACK_QORE_MODE "MSGPACK_QORE_MODE" | qore mode | 1
 
+    @section msgpack_nesting Nesting
+
+    In both modes, lists and hashes (arrays and maps in MessagePack) can be nested up to 256 levels. More levels raise
+    \c PACK-ERROR when packing and \c UNPACK-ERROR when unpacking. \c STACK-LIMIT-EXCEEDED is raised at any level if the
+    thread has not enough stack left.
+
     @section msgpack_simple_mode Simple Mode
 
     Simple mode is used for good compatibility with other software using MessagePack for (de)serialization of data. And because not all Qore datatypes have their MessagePack counterpart, some values are modified or automatically converted into different types to maintain compatibility. This happens to values of the @ref date, @ref null and @ref number datatypes, and to some values of the @ref string datatype.
