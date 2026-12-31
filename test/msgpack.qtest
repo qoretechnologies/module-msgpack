@@ -874,13 +874,19 @@ class MsgPackTest inherits QUnit::Test {
         # a debug build takes the limit of 4 GiB from here
         setenv("QORE_MSGPACK_TEST_MAX_SIZE", "20");
         on_exit unsetenv("QORE_MSGPACK_TEST_MAX_SIZE");
+        # a release build does not enforce the limit, so the pack succeeds; the skip decision is made outside the
+        # try/catch so that the TEST-SKIPPED-EXCEPTION it raises is not caught by the handler that expects PACK-ERROR
+        bool limited = True;
         try {
             binary data = msgpack_pack(strmul("x", 21));
             assertGt(21, data.size());
-            testSkip("the limit can only be set in a debug build of the module");
+            limited = False;
         } catch (hash<ExceptionInfo> ex) {
             assertEq("PACK-ERROR", ex.err);
             assertRegex("up to 20 bytes.*not 21", ex.desc);
+        }
+        if (!limited) {
+            testSkip("the limit can only be set in a debug build of the module");
         }
         string str = strmul("x", 21);
         list<auto> l = map $1, xrange(21);
