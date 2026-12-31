@@ -268,4 +268,27 @@ auto msgpack_unpack(binary data, int mode = MSGPACK_SIMPLE_MODE) [flags=RET_VALU
         return QoreValue();
     }
 }
+
+//! Returns @ref True "True" if the module was built in debug mode, @ref False "False" if not.
+/** The size limit that @ref msgpack_pack() enforces (a string, a binary value or an extension of 4 GiB or more, and a
+    list or a hash of as many elements, raises \c PACK-ERROR) can be lowered for testing only in a debug build of the
+    module, so a test that checks the limit consults this to tell a debug build from a release build; it does not
+    depend on the Qore library's own debug setting.
+
+    @return @ref True "True" if the module was built in debug mode, @ref False "False" if not
+
+    @par Example:
+    @code{.py}
+bool debug = msgpack_debug_build();
+    @endcode
+
+    @since msgpack 1.2.1
+ */
+bool msgpack_debug_build() [flags=CONSTANT] {
+#ifdef DEBUG
+    return true;
+#else
+    return false;
+#endif
+}
 ///@}
