@@ -18,9 +18,9 @@
     This changes the result for all data with several values.  Before, the first value was lost, or, if it was a list,
     the other values were added to it:
     |!Data|!Before|!Now
-    |\c <010203> (1, 2, 3)|<tt>(2, 3)</tt>|<tt>(1, 2, 3)</tt>
-    |\c <c00102> (nothing, 1, 2)|<tt>(2,)</tt>|<tt>(NOTHING, 1, 2)</tt>
-    |\c <910102> (a list with 1, then 2)|<tt>(1, 2)</tt>|<tt>((1,), 2)</tt>
+    |<tt>&lt;010203&gt;</tt> (1, 2, 3)|<tt>(2, 3)</tt>|<tt>(1, 2, 3)</tt>
+    |<tt>&lt;c00102&gt;</tt> (nothing, 1, 2)|<tt>(2,)</tt>|<tt>(NOTHING, 1, 2)</tt>
+    |<tt>&lt;910102&gt;</tt> (a list with 1, then 2)|<tt>(1, 2)</tt>|<tt>((1,), 2)</tt>
 
     @section msgpackv1_1_0 MessagePack Module Version 1.1.0
     - a message whose lengths do not fit its size is refused with \c UNPACK-ERROR; this also holds for the extensions of
