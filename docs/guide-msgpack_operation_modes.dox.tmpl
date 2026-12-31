@@ -10,8 +10,8 @@
 
     With the functions @ref msgpack::msgpack_pack "msgpack_pack()" and @ref msgpack::msgpack_unpack "msgpack_unpack()", operation mode can be passed as their second argument (after the value to be (un)packed), as in the following example:
     @code{.py}
-msgpack_pack(data, MSGPACK_SIMPLE_MODE);
-msgpack_unpack(data, MSGPACK_QORE_MODE);
+binary packed = msgpack_pack({"count": 3}, MSGPACK_SIMPLE_MODE);
+auto decoded = msgpack_unpack(packed, MSGPACK_SIMPLE_MODE);
     @endcode
 
     With the objects of class @ref msgpack::MsgPack "MsgPack", operation mode can be passed as a constructor argument or set later via the @ref msgpack::MsgPack::setOperationMode "setOperationMode" method, as in the following example:

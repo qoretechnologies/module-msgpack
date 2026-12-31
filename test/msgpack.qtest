@@ -871,18 +871,19 @@ class MsgPackTest inherits QUnit::Test {
     }
 
     packSizeTest() {
-        # a debug build takes the limit of 4 GiB from here
+        # the module enforces a size limit when packing; a debug build lets the test lower that limit from here, a
+        # release build does not
         setenv("QORE_MSGPACK_TEST_MAX_SIZE", "20");
         on_exit unsetenv("QORE_MSGPACK_TEST_MAX_SIZE");
-        try {
-            binary data = msgpack_pack(strmul("x", 21));
-            assertGt(21, data.size());
-            testSkip("the limit can only be set in a debug build of the module");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("PACK-ERROR", ex.err);
-            assertRegex("up to 20 bytes.*not 21", ex.desc);
-        }
         string str = strmul("x", 21);
+        # the skip depends on the module's own build kind, not on the result of a pack: a release build of the module
+        # cannot enforce the lowered limit (so the pack succeeds), while a debug build must enforce it
+        if (!msgpack_debug_build()) {
+            assertGt(21, msgpack_pack(str).size());
+            testSkip("the pack size limit can only be lowered in a debug build of the module");
+        }
+        # a debug build must raise PACK-ERROR for a value over the lowered limit
+        assertThrows("PACK-ERROR", "up to 20 bytes.*not 21", \msgpack_pack(), str);
         list<auto> l = map $1, xrange(21);
         hash<auto> large = {
             "string": str,
