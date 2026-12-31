@@ -282,7 +282,7 @@ auto msgpack_unpack(binary data, int mode = MSGPACK_SIMPLE_MODE) [flags=RET_VALU
 bool debug = msgpack_debug_build();
     @endcode
 
-    @since msgpack 1.2.1
+    @since msgpack 1.3.0
  */
 bool msgpack_debug_build() [flags=CONSTANT] {
 #ifdef DEBUG
